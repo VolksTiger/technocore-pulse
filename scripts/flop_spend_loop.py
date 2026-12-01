@@ -339,6 +339,18 @@ def main() -> int:
             time.sleep(a.interval * 5)
             continue
 
+        # hot overrides (no restart): devnet/loop-config.json next to the miners file, e.g.
+        # {"via": "offer", "max_flop": 0.03, "max_tokens": 120, "interval": 90}
+        cfg_path = os.path.join(os.path.dirname(os.path.abspath(a.miners)), "loop-config.json")
+        if os.path.exists(cfg_path):
+            try:
+                cfg = json.load(open(cfg_path))
+                for k in ("via", "max_flop", "max_tokens", "interval", "model", "min_balance", "max_flop_per_day"):
+                    if k in cfg and getattr(a, k) != cfg[k]:
+                        log(f"config: {k} {getattr(a, k)!r} -> {cfg[k]!r}")
+                        setattr(a, k, cfg[k])
+            except (OSError, json.JSONDecodeError) as exc:
+                log(f"config: ignoring {cfg_path}: {exc}")
         # reload the miners file each round so entries can be added while running
         fresh = load_miners()
         if fresh:
