@@ -82,7 +82,11 @@ def run(cmd: list[str], timeout: float, dry: bool):
 
 
 def flop_base(a) -> list[str]:
-    return [a.flop, "--network", a.network]
+    # the public testnet WS handshake takes 4-16 s under load; the CLI's default connect bound is 10 s
+    base = [a.flop, "--network", a.network, "--rpc-timeout", str(a.rpc_timeout_ms)]
+    if a.cli_rpc:
+        base += ["--rpc", a.cli_rpc]
+    return base
 
 
 def balance_rpc(a) -> float | None:
@@ -198,6 +202,8 @@ def main() -> int:
     ap.add_argument("--network", default="testnet")
     ap.add_argument("--flop", default="flop", help="CLI binary")
     ap.add_argument("--rpc", default=None, help="HTTP JSON-RPC for the stdlib balance fallback (default per network)")
+    ap.add_argument("--cli-rpc", default=None, help="WS RPC override passed to the CLI as --rpc (e.g. ws://127.0.0.1:9944 for a local node)")
+    ap.add_argument("--rpc-timeout-ms", type=int, default=60000, help="CLI --rpc-timeout (connect bound across retries)")
     ap.add_argument("--keystore", required=True)
     ap.add_argument("--password-env", default="FLOP_KEY_PASSWORD")
     ap.add_argument("--address", required=True, help="the keystore's SS58 address")
