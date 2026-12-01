@@ -217,7 +217,7 @@ def main() -> int:
     ap.add_argument("--faucet-amount", type=float, default=None)
     ap.add_argument("--faucet-cooldown", type=float, default=6 * 3600, help="seconds between faucet asks")
     ap.add_argument("--interval", type=float, default=120, help="seconds between sessions")
-    ap.add_argument("--session-timeout", type=float, default=600)
+    ap.add_argument("--session-timeout", type=float, default=1500, help="seconds; the force path waits through the chain's AckWindow and settlement")
     ap.add_argument("--max-runs", type=int, default=0, help="0 = unlimited")
     ap.add_argument("--max-hours", type=float, default=0, help="0 = unlimited")
     ap.add_argument("--max-flop-per-day", type=float, default=50.0, help="sum of max_flop escrows per UTC day")
@@ -366,7 +366,9 @@ def main() -> int:
         runs += 1
         code, j, raw, model = session(a, chosen, prompt)
         facts = summarize(j)
-        ok = code == 0 and (not isinstance(j, dict) or not j.get("failure"))
+        # the CLI sometimes exits via SIGABRT (rc -6) after printing a complete JSON result, so judge by the JSON
+        has_result = isinstance(j, dict) and not j.get("failure") and not j.get("error") and j.get("ok") is not False and bool(facts)
+        ok = (code == 0 and (not isinstance(j, dict) or not j.get("failure"))) or has_result
         rec = {"ts": now(), "network": a.network, "miner": chosen["address"], "endpoint": chosen.get("endpoint"),
                "model": model, "max_flop": a.max_flop, "rc": code, "ok": ok, "facts": facts,
                "err": None if ok else raw[-400:]}
