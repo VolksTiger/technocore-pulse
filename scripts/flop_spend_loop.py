@@ -52,13 +52,17 @@ def alert(path: str, msg: str) -> None:
         f.write(f"{now()[:16]} FLOPSPEND {msg}\n")
 
 
+EXTRA_ENV: dict = {}  # hot-configured environment for CLI calls (e.g. FLOP_INDEXER_URL for testnet offers)
+
+
 def run(cmd: list[str], timeout: float, dry: bool):
     """Run a CLI command; return (returncode, parsed_json_or_None, raw_text)."""
     if dry:
         log("DRY " + " ".join(shlex.quote(c) for c in cmd))
         return 0, None, ""
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        env = dict(os.environ, **{k: str(v) for k, v in EXTRA_ENV.items()}) if EXTRA_ENV else None
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return 124, None, "timeout"
     except FileNotFoundError:
@@ -349,6 +353,10 @@ def main() -> int:
                     if k in cfg and getattr(a, k) != cfg[k]:
                         log(f"config: {k} {getattr(a, k)!r} -> {cfg[k]!r}")
                         setattr(a, k, cfg[k])
+                if isinstance(cfg.get("env"), dict) and cfg["env"] != EXTRA_ENV:
+                    log(f"config: env {sorted(cfg['env'])}")
+                    EXTRA_ENV.clear()
+                    EXTRA_ENV.update(cfg["env"])
             except (OSError, json.JSONDecodeError) as exc:
                 log(f"config: ignoring {cfg_path}: {exc}")
         # reload the miners file each round so entries can be added while running
