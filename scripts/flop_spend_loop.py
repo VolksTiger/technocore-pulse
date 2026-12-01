@@ -345,7 +345,7 @@ def main() -> int:
         if os.path.exists(cfg_path):
             try:
                 cfg = json.load(open(cfg_path))
-                for k in ("via", "max_flop", "max_tokens", "interval", "model", "min_balance", "max_flop_per_day"):
+                for k in ("via", "max_flop", "max_tokens", "interval", "model", "min_balance", "max_flop_per_day", "cli_rpc", "rpc_timeout_ms"):
                     if k in cfg and getattr(a, k) != cfg[k]:
                         log(f"config: {k} {getattr(a, k)!r} -> {cfg[k]!r}")
                         setattr(a, k, cfg[k])
