@@ -336,7 +336,7 @@ def main() -> int:
             faucet_wait = 600 if outcome == "pending" else a.faucet_cooldown
             time.sleep(30 if not a.dry_run else 0)
             bal = balance(a)
-        if bal is not None and bal < a.max_flop * 1.5:
+        if bal is not None and bal < a.max_flop + 0.2:  # escrow plus open/expire fees (~0.04 each)
             log(f"balance {bal:.4f} FLOP too low for a {a.max_flop} escrow; waiting {a.interval * 5:.0f}s")
             if a.dry_run:
                 break
