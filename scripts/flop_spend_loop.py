@@ -473,6 +473,22 @@ def main() -> int:
                 strikes.setdefault(m["address"], 0)
                 benched_until.setdefault(m["address"], 0.0)
             miners = fresh
+        # fee-multiplier gate: miners refuse escrow below (base ~3.1 FLOP x chain multiplier); wait for calm blocks
+        max_mult = float(cfg.get("max_fee_multiplier") or 0) if isinstance(cfg, dict) else 0.0
+        if max_mult > 0:
+            here = os.path.dirname(os.path.abspath(__file__))
+            rpc_http = a.rpc or (a.cli_rpc.replace("ws://", "http://").replace("wss://", "https://") if a.cli_rpc else "https://testnet.flop.network")
+            mcode, mj, mraw = run([sys.executable, os.path.join(here, "flop_fee_multiplier.py"), "--rpc", rpc_http, "--json"], 40, False)
+            mult = (mj or {}).get("fee_multiplier") if isinstance(mj, dict) else None
+            if mult is None:
+                log("fee multiplier unreadable; skipping this round")
+                time.sleep(a.interval)
+                continue
+            if mult > max_mult:
+                log(f"fee multiplier {mult:.2f}x > {max_mult}x gate; not opening (escrow minimum ~{3.14 * mult:.1f} FLOP); recheck in {a.interval:.0f}s")
+                time.sleep(a.interval)
+                continue
+            log(f"fee multiplier {mult:.2f}x within gate {max_mult}x (escrow minimum ~{3.14 * mult:.1f} FLOP)")
         # choose a miner that is not benched
         chosen = None
         for _ in range(len(miners)):
