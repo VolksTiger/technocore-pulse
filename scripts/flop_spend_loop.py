@@ -168,11 +168,48 @@ def faucet(a) -> str:
     return "refused"
 
 
+def refresh_from_offers(a, url: str, budget: float) -> list:
+    """Rebuild the miner list from live signed offers (flopmesh.com/api/session-offers shape:
+    offer.miner, offer.minEscrow (plancks), endpoint, model_slug, routable, capacity_fits). Keeps only
+    routable miners whose capacity fits and whose floor is within the budget; escrow = floor + 2%."""
+    import urllib.request  # noqa: PLC0415
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "technocore-pulse/flop-spend-loop"})
+        with urllib.request.urlopen(req, timeout=40) as r:
+            d = json.load(r)
+    except Exception as exc:  # network hiccup: keep the previous list
+        log(f"offers: fetch failed ({str(exc)[:80]}); keeping current miners")
+        return []
+    rows = d.get("data", d if isinstance(d, list) else d.get("offers", []))
+    out, seen = [], set()
+    for r in rows:
+        o = r.get("offer", {})
+        m = o.get("miner")
+        if not m or m in seen:
+            continue
+        if r.get("routable") is False or r.get("capacity_fits") is False:
+            continue
+        try:
+            floor = int(o.get("minEscrow", 0)) / 1e18
+        except (TypeError, ValueError):
+            continue
+        if floor <= 0 or floor > budget:
+            continue
+        if not r.get("endpoint") or not r.get("model_slug"):
+            continue
+        seen.add(m)
+        out.append({"address": m, "endpoint": r["endpoint"].rstrip("/"), "model": r["model_slug"],
+                    "max_flop": round(floor * 1.02 + 0.01, 2), "free_slots": r.get("capacity_free_slots"), "source": url})
+    out.sort(key=lambda x: (x["max_flop"], -(x.get("free_slots") or 0)))
+    return out
+
+
 def session(a, miner: dict, prompt: str):
     model = miner.get("model") or a.model
+    escrow = miner.get("max_flop") or a.max_flop
     cmd = flop_base(a) + ["--keystore", a.keystore, "--password-env", a.password_env, "session", "run",
                           "--miner", miner["address"], "--model", model, "--prompt", prompt,
-                          "--max-flop", str(a.max_flop), "--max-tokens", str(a.max_tokens), "--via", a.via, "--json"]
+                          "--max-flop", str(escrow), "--max-tokens", str(a.max_tokens), "--via", a.via, "--json"]
     if miner.get("endpoint"):
         cmd += ["--endpoint", miner["endpoint"]]
     code, j, raw = run(cmd, a.session_timeout, a.dry_run)
@@ -336,8 +373,16 @@ def main() -> int:
             faucet_wait = 600 if outcome == "pending" else a.faucet_cooldown
             time.sleep(30 if not a.dry_run else 0)
             bal = balance(a)
-        if bal is not None and bal < a.max_flop + 0.2:  # escrow plus open/expire fees (~0.04 each)
-            log(f"balance {bal:.4f} FLOP too low for a {a.max_flop} escrow; waiting {a.interval * 5:.0f}s")
+        need = a.max_flop
+        if os.path.exists(a.miners):
+            try:
+                floors = [m.get("max_flop") for m in json.load(open(a.miners)) if m.get("max_flop")]
+                if floors:
+                    need = min(floors)
+            except (OSError, json.JSONDecodeError, TypeError):
+                pass
+        if bal is not None and bal < need + 0.2:  # cheapest escrow plus open/expire fees (~0.04 each)
+            log(f"balance {bal:.4f} FLOP too low for a {need} escrow; waiting {a.interval * 5:.0f}s")
             if a.dry_run:
                 break
             time.sleep(a.interval * 5)
@@ -346,6 +391,7 @@ def main() -> int:
         # hot overrides (no restart): devnet/loop-config.json next to the miners file, e.g.
         # {"via": "offer", "max_flop": 0.03, "max_tokens": 120, "interval": 90}
         cfg_path = os.path.join(os.path.dirname(os.path.abspath(a.miners)), "loop-config.json")
+        cfg = {}
         if os.path.exists(cfg_path):
             try:
                 cfg = json.load(open(cfg_path))
@@ -359,6 +405,15 @@ def main() -> int:
                     EXTRA_ENV.update(cfg["env"])
             except (OSError, json.JSONDecodeError) as exc:
                 log(f"config: ignoring {cfg_path}: {exc}")
+        # live offers (hot config "offers_url", budget = "offers_budget" or balance): rebuild the list each round
+        offers_url = (cfg.get("offers_url") if os.path.exists(cfg_path) and isinstance(cfg, dict) else None)
+        if offers_url:
+            budget = float(cfg.get("offers_budget") or (bal if bal else a.max_flop))
+            fresh_offers = refresh_from_offers(a, offers_url, budget)
+            if fresh_offers:
+                with open(a.miners, "w") as f:
+                    json.dump(fresh_offers, f, indent=1)
+                log(f"offers: {len(fresh_offers)} routable miners with floor <= {budget:.2f} FLOP (cheapest {fresh_offers[0]['max_flop']})")
         # reload the miners file each round so entries can be added while running
         fresh = load_miners()
         if fresh:
@@ -390,11 +445,11 @@ def main() -> int:
         has_result = isinstance(j, dict) and not j.get("failure") and not j.get("error") and j.get("ok") is not False and bool(facts)
         ok = (code == 0 and (not isinstance(j, dict) or not j.get("failure"))) or has_result
         rec = {"ts": now(), "network": a.network, "miner": chosen["address"], "endpoint": chosen.get("endpoint"),
-               "model": model, "max_flop": a.max_flop, "rc": code, "ok": ok, "facts": facts,
+               "model": model, "max_flop": chosen.get("max_flop") or a.max_flop, "rc": code, "ok": ok, "facts": facts,
                "err": None if ok else raw[-400:]}
         with open(a.ledger, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-        spent_day["flop"] += a.max_flop
+        spent_day["flop"] += chosen.get("max_flop") or a.max_flop
         if ok:
             settled += 1
             consecutive_fail = 0
