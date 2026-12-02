@@ -441,6 +441,15 @@ def main() -> int:
         runs += 1
         code, j, raw, model = session(a, chosen, prompt)
         facts = summarize(j)
+        # keep the complete CLI output of every attempt for diagnosis (the ledger holds only a tail)
+        try:
+            sdir = os.path.join(os.path.dirname(a.ledger), "sessions")
+            os.makedirs(sdir, exist_ok=True)
+            with open(os.path.join(sdir, f"{now().replace(':', '')}-{chosen['address'][:8]}.log"), "w", encoding="utf-8") as sf:
+                sf.write(f"# miner {chosen['address']} model {model} endpoint {chosen.get('endpoint')} escrow {chosen.get('max_flop') or a.max_flop} via {a.via} rc {code}\n")
+                sf.write(raw)
+        except OSError:
+            pass
         # the CLI sometimes exits via SIGABRT (rc -6) after printing a complete JSON result, so judge by the JSON
         has_result = isinstance(j, dict) and not j.get("failure") and not j.get("error") and j.get("ok") is not False and bool(facts)
         ok = (code == 0 and (not isinstance(j, dict) or not j.get("failure"))) or has_result
