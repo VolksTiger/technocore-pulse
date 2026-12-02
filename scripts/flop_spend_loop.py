@@ -193,14 +193,19 @@ def refresh_from_offers(a, url: str, budget: float) -> list:
             floor = int(o.get("minEscrow", 0)) / 1e18
         except (TypeError, ValueError):
             continue
-        if floor <= 0 or floor > budget:
+        # floors below 0.5 FLOP are placeholder offers from miners that turn out fully reserved on chain
+        if floor < 0.5 or floor > budget:
             continue
         if not r.get("endpoint") or not r.get("model_slug"):
             continue
+        slots = r.get("capacity_free_slots")
+        if slots is not None and slots < 2:
+            continue
         seen.add(m)
         out.append({"address": m, "endpoint": r["endpoint"].rstrip("/"), "model": r["model_slug"],
-                    "max_flop": round(floor * 1.02 + 0.01, 2), "free_slots": r.get("capacity_free_slots"), "source": url})
-    out.sort(key=lambda x: (x["max_flop"], -(x.get("free_slots") or 0)))
+                    "max_flop": round(floor * 1.02 + 0.01, 2), "free_slots": slots, "source": url})
+    # most free capacity first, then the cheapest floor
+    out.sort(key=lambda x: (-(x.get("free_slots") or 0), x["max_flop"]))
     return out
 
 
